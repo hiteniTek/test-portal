@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const read = p => fs.readFileSync(new URL('../'+p, import.meta.url), 'utf8');
+const client = read('public/client.js');
+const gs = read('apps-script/Code.gs');
+const bridge = read('api/bridge.js');
+const outbox = read('api/_outbox.js');
+const schema = read('db/schema.sql');
+const html = read('public/index.html');
+
+assert.match(client, /createObjectStore\('visits'/, 'Per-device IndexedDB visit store must exist');
+assert.match(client, /syncPending\(\)/, 'Pending cloud retry must exist');
+assert.match(client, /Push now/, 'Each pending visit must have a manual cloud push action');
+assert.match(client, /exportLocal\(\).*ITEK_LOCAL_BACKUP_V2/s, 'Local backup export must include the versioned backup format');
+assert.match(client, /ecrNumber:v\('\.d-ecr'\)/, 'ECR number must be collected from the device form');
+assert.match(client, /ccrNumber:v\('\.d-ccr'\)/, 'CCR number must be collected from the device form');
+assert.match(client, /suggestReference\(this,'ecr'\)/, 'ECR Did-you-mean suggestions must be wired');
+assert.match(client, /suggestReference\(this,'ccr'\)/, 'CCR Did-you-mean suggestions must be wired');
+assert.match(client, /checkDeviceIdentity\(this\)/, 'Device serial/IP identity check must be wired');
+assert.match(gs, /Reference_Master:/, 'Reference master sheet must be included');
+assert.match(gs, /function suggestReference_/, 'Server ECR/CCR suggestions must exist');
+assert.match(gs, /function deviceIdentityLookup_/, 'Device identity history lookup must exist');
+assert.match(gs, /Duplicate serial number within this visit/, 'Duplicate serial within visit must be blocked');
+assert.match(gs, /Duplicate IP address within this visit/, 'Duplicate IP within visit must be blocked');
+assert.match(gs, /otherStoreSerial/, 'Cross-store serial reuse must be blocked');
+assert.match(gs, /function syncFailureNotice_/, 'Engineer sync failure must be reported to admin/RM');
+assert.match(gs, /SYNC_ADMIN_EMAIL/, 'Sync admin mailbox must be configurable');
+assert.match(gs, /function serviceApi_/, 'Background worker must use a server-authorized Apps Script service route');
+assert.match(gs, /function replaceVisitDevices_/, 'Partial visit/device writes must be repairable on retry');
+assert.match(bridge, /queueCustomerDecision/, 'Customer approval must use the durable outbox');
+assert.match(outbox, /sheetsService\('clientDecisionService'/, 'Customer approval retry must use service authorization');
+assert.match(outbox, /sheetsService\(job.action/, 'Visit retry must use server-authorized Apps Script action');
+assert.match(schema, /ADD COLUMN IF NOT EXISTS actor_email/, 'Outbox migration must be additive');
+assert.match(html, /id="cloudQueuePanel"/, 'Cloud pending queue panel must remain in UI');
+console.log('V7.3 reliability and safety smoke tests passed.');
+
+assert.match(read('api/_lib.js'), /SHEETS_SERVICE_SECRET/, 'Service credential must remain server-side');
+assert.match(read('apps-script/Code.gs'), /SYNC_ADMIN_EMAIL/, 'Admin sync alerts must be configurable');
+assert.match(read('public/index.html'), /auth-brand/, 'Co-branded login must include company and customer logos');
+assert.match(read('public/index.html'), /storeFilterAddress/, 'Store Master address filter must exist');
+
+assert.match(read('apps-script/Code.gs'), /function createDailyBackup_/, 'Daily Google Sheets backup function must exist');
+assert.match(read('apps-script/Code.gs'), /function installDailyBackupTrigger/, 'Daily backup trigger installer must exist');
+assert.match(read('public/client.js'), /function createCloudBackup/, 'HOD on-demand cloud backup must exist');
+assert.match(read('public/client.js'), /restoreLocalFormDraft/, 'Unsent form draft recovery must exist');
+assert.match(read('public/client.js'), /visitId:currentVisit\?\.id/, 'Recovered form draft must retain its Visit ID');

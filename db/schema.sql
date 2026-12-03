@@ -33,3 +33,12 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
  last_error text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS sync_outbox_due ON sync_outbox(next_attempt_at) WHERE state IN ('pending','retry');
+
+
+-- V7.3 sync metadata additions. Existing V7.2 data remains intact.
+ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS actor_email text;
+ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS last_error_id text;
+ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS last_error_category text;
+ALTER TABLE sync_outbox ADD COLUMN IF NOT EXISTS last_error_remark text;
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_claim ON sync_outbox(state,next_attempt_at,created_at);

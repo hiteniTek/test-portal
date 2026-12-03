@@ -1,13 +1,17 @@
 {
-  "name": "itek-pm-neon-sheets-v5",
-  "version": "7.0.0",
+  "name": "itek-pm-portal-v7-3-2",
+  "version": "7.3.2",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
     "pdf-lib": "^1.17.1"
   },
   "scripts": {
-    "test": "node --check api/bridge.js && node --check api/dashboard.js && node --check api/_lib.js && node --check api/_outbox.js && node --check api/reconcile.js && node --check api/report.js && node --check api/errors.js && node --check public/client.js"
+    "build": "node scripts/build-check.mjs",
+    "test": "node --check api/bridge.js && node --check api/dashboard.js && node --check api/_lib.js && node --check api/_outbox.js && node --check api/reconcile.js && node --check api/report.js && node --check api/_report-assets.js && node --check api/errors.js && node --check public/client.js && node --check < apps-script/Code.gs && node tests/historical-import-smoke.mjs && node tests/i-tek-rohit-format-smoke.mjs && node tests/v7-3-safety-smoke.mjs && node tests/zero-cost-architecture-smoke.mjs"
   }
 }

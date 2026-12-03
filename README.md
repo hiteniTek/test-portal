@@ -1,47 +1,39 @@
-# i-TEK PM Portal V7 — Hardened source candidate
+# i-TEK PM Portal V7.3.2 — zero-cost operating profile
 
-This version builds on V6 and adds targeted Sheets lookups, a Neon sync outbox and cron endpoint, frontend/API error IDs, drag-reorder dashboard tiles, resumable visit-grouped history imports, and server-generated PDF downloads.
+V7.3.2 accepts the fixed operating constraints: **near-zero/zero new spend, Google Sheets remains the system of record, Neon Free is limited to dashboard projections and durable sync outbox, Vercel Free hosts the portal/APIs, and field use must tolerate unreliable connectivity.**
 
-**Not production certified.** Two-database writes cannot be atomic. Approval reconciliation is not fully automated; Apps Script bootstrap still scans some full sheets. Cron on Vercel Free is scheduled daily and session tokens can expire before retries. For guaranteed recovery, implement a service-identity Sheets integration or persistent service credentials with scoped access, and independently monitor the queue.
+This is a standalone source release based on V7.3.1. It does not update GitHub or deploy any cloud account.
 
-Read `V7-DEPLOY.md` for configuration and acceptance tests.
+## Architecture boundary
+- **Google Sheets + Apps Script:** authoritative detailed stores/users/visits/devices/serial/IP/spares/feedback/approvals/audit records.
+- **Neon Free:** compact dashboard projections, spare/device drilldown projections and encrypted durable outbox/sync metadata only. Pending outbox payloads are temporary encrypted retry data and are cleared after verified synchronization.
+- **Vercel Free:** static portal and serverless API layer.
+- **IndexedDB:** local drafts and offline visits on each engineer device; a device-local cache is not a shared cloud backup.
+- **Google Drive:** private photos and dated spreadsheet backup copies.
+- **GitHub Actions:** periodic retry/reconciliation and CI; schedules can be delayed and are not a real-time guarantee.
 
-# i-TEK PM Portal V5 — Neon dashboard + Google Sheets detailed records
+No new paid database, mail provider, SMS/WhatsApp gateway, monitoring vendor or object-storage vendor is required by this package.
 
-## Deployment (new staging deployment first)
+## Included V7.3.1 functionality retained
+- Existing HOD/RM/Engineer zone permissions, PM workflows, devices, spares, customer QR approval, PDF sign-off, Store Master filters and spare-level dashboard.
+- IndexedDB-first saves, Push now, visible pending queue and retries on reconnect/login/while portal is open.
+- Encrypted Neon outbox, service-authorized Apps Script retry, leases and backoff.
+- Unique error IDs with category, code, reason and standard remark.
+- Historical Excel importer and the supplied Rohit workbook format tests.
+- Admin/RM sync failure alerts and Google Sheets backup functions.
 
-1. Back up the existing Apps Script project, Google Spreadsheet and V4 ZIP. **Do not delete existing data.**
-2. Create a Neon PostgreSQL Free project. In Neon SQL Editor execute `db/schema.sql`. Keep the connection string private.
-3. Create a Vercel project from this folder (via GitHub). Framework preset **Other**, root at project root; output directory `public`.
-4. In Vercel Project Settings > Environment Variables set `DATABASE_URL` to the Neon connection string and `APPS_SCRIPT_URL` to your deployed Google Apps Script `/exec` URL. Both are **server-only** variables; never prefix with `VITE_` or `NEXT_PUBLIC_`.
-5. In your **existing** Apps Script project, update `Code.gs` from `apps-script/Code.gs`, keeping the current Script Properties (`SPREADSHEET_ID`, `DRIVE_FOLDER_ID`, HOD configuration). Deploy **new version**. Do not rerun `provisionInitialHod` or import seeds into live sheets.
-6. Deploy Vercel. In Apps Script Script Properties set `PUBLIC_PORTAL_URL` to the deployed Vercel URL (without slash).
-7. Log in as an existing engineer and create a **new test visit**. Confirm: IndexedDB local save, Google Sheets Visits/Devices/Spares, Neon dashboard_visits/dashboard_devices/dashboard_spares, and spare-level dashboard.
-8. Generate customer QR and scan with a separate phone (private window). The `/approve/TOKEN` route must display the customer report without employee login. Approve; confirm Sheets status and Neon dashboard status. Test rejection separately.
-9. Test offline drafts, repeated sync, duplicate submissions, manager zone restrictions, at least 300 visits with representative photos, concurrency, PDF print and failure recovery before production rollout.
+## Validation
+From the project root:
 
-## Synchronization model and limitations
+```powershell
+npm.cmd install
+npm.cmd test
+npm.cmd run build
+```
 
-- Google Sheets is authoritative for **full operational detail**. Neon stores **only dashboard projections**, plus no passwords or customer text feedback.
-- On visit submission, `/api/bridge` writes Google Sheets, reads back the visit details, then upserts the Neon projection. The browser retains its IndexedDB pending item if either operation fails, and retries. **These writes are sequential, not atomic or simultaneous.**
-- On client approval, Sheets updates first, then Neon status updates. If Neon is down after Sheets accepts approval, the customer sees a temporary error although Sheets has recorded the decision. A reconciliation job is needed before calling this production-grade.
-- The dashboard loads spare-level data from Neon with server-side role checks through Apps Script. The original Google Sheets dashboard remains as fallback. Existing visits **are not automatically backfilled** into Neon; use a controlled migration/backfill before rollout.
-- Neon Free and Google Sheets API quotas, cold starts, and Vercel execution time limits apply. There is no unconditional zero-failure guarantee.
-- Vtiger requires real integration credentials; automatic Outlook sending requires an approved Microsoft 365 integration. The existing PDF is browser Print / Save as PDF, not a signed immutable PDF.
-- User passwords and permissions remain managed by Apps Script. For company-wide deployment, review authentication security, rate limiting, backup/restore, and logging.
+## Read before deploying
+- `V7.3-START-HERE.md` — exact upload, Apps Script, Neon, Vercel and backup steps.
+- `ZERO-COST-OPERATING-MODE.md` — cost boundaries, concurrent usage, local recovery, outages and backup/restore cadence.
 
-## Source layout
-
-- `public/`: frontend, IndexedDB, customer QR and report view
-- `api/bridge.js`: Google Sheets writes followed by Neon projection
-- `api/dashboard.js`: authorized Neon dashboard/spare drilldowns
-- `api/_lib.js`: server-only Google Sheets bridge and Neon helpers
-- `db/schema.sql`: Neon schema
-- `apps-script/Code.gs`: existing Apps Script with a minimal `dashboardScope` API
-- `apps-script/*.csv`: original seed files, **not for re-import into populated production**
-
-## Quick local check
-
-`npm install && npm test`
-
-To run Vercel functions locally, install Vercel CLI and use `vercel dev` with environment variables configured. Do not commit `.env.local`.
+## Important reliability statement
+The design provides **recoverable eventual consistency**, not a distributed atomic transaction. Google Sheets and Neon can temporarily disagree during an outage. Free tiers have quotas, execution/time limits, idle suspension and scheduled-job delays. Local IndexedDB is device-specific. No responsible implementation can promise absolute zero data loss or 100% uptime on free plans. Follow the backup, monitoring and recovery procedures before company-wide use.
