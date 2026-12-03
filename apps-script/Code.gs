@@ -10,6 +10,7 @@ const TABS = {
  Sessions:['sessionHash','username','expiresAt','createdAt'],
  AMC:['serial'],
  Reference_Master:['ecrNumber','ccrNumber','serial','storeCode','deviceType','subtype','active'],
+ Projection_Queue:['visitId','createdAt','status','attempts','lastError','lastErrorId','processedAt'],
 };
 const ZONES=['North','South','East','West'];
 const ROSTER={
@@ -32,6 +33,37 @@ function setupDatabase(){const ss=ss_();Object.keys(TABS).forEach(name=>{let sh=
 function all_(name){const s=sheet_(name),v=s.getDataRange().getDisplayValues();if(v.length<2)return [];const headers=TABS[name];return v.slice(1).filter(r=>r.some(x=>x!=='')).map((r,i)=>Object.assign({__row:i+2},Object.fromEntries(headers.map((h,j)=>[h,r[j]||'']))));}
 function findBy_(name,column,value){const sh=sheet_(name),idx=TABS[name].indexOf(column);if(idx<0)throw Error('Unknown column '+column);if(sh.getLastRow()<2)return null;const cell=sh.getRange(2,idx+1,sh.getLastRow()-1,1).createTextFinder(String(value)).matchEntireCell(true).matchCase(false).findNext();if(!cell)return null;const row=cell.getRow(),values=sh.getRange(row,1,1,TABS[name].length).getDisplayValues()[0];return Object.assign({__row:row},Object.fromEntries(TABS[name].map((h,j)=>[h,values[j]||''])))}
 function rowsBy_(name,column,value){const sh=sheet_(name),idx=TABS[name].indexOf(column);if(idx<0)throw Error('Unknown column '+column);if(sh.getLastRow()<2)return [];const hits=sh.getRange(2,idx+1,sh.getLastRow()-1,1).createTextFinder(String(value)).matchEntireCell(true).matchCase(false).findAll()||[];if(!hits.length)return [];const last=String.fromCharCode(64+TABS[name].length);return sh.getRangeList(hits.map(c=>'A'+c.getRow()+':'+last+c.getRow())).getRanges().map(r=>{const row=r.getRow(),values=r.getDisplayValues()[0];return Object.assign({__row:row},Object.fromEntries(TABS[name].map((h,j)=>[h,values[j]||''])));});}
+function projectionQueueSheet_(){
+ let sh=ss_().getSheetByName('Projection_Queue');
+ if(!sh){sh=ss_().insertSheet('Projection_Queue');ensureHeaders_(sh,'Projection_Queue');}
+ return sh;
+}
+function enqueueProjection_(visitId){
+ const id=safe_(visitId,100);if(!id)return;
+ projectionQueueSheet_();
+ const existing=findBy_('Projection_Queue','visitId',id);
+ if(existing){
+  if(existing.status!=='Synced')return;
+  existing.createdAt=now_();existing.status='Pending';existing.attempts='0';existing.lastError='';existing.lastErrorId='';existing.processedAt='';
+  update_('Projection_Queue',existing.__row,existing);return;
+ }
+ append_('Projection_Queue',[{visitId:id,createdAt:now_(),status:'Pending',attempts:'0',lastError:'',lastErrorId:'',processedAt:''}]);
+}
+function getProjectionQueueService_(limit){
+ projectionQueueSheet_();
+ const max=Math.max(1,Math.min(25,Number(limit)||20));
+ return all_('Projection_Queue').filter(x=>String(x.status||'Pending')!=='Synced').sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))).slice(0,max).map(({__row,...x})=>x);
+}
+function markProjectionSyncedService_(visitId){
+ projectionQueueSheet_();const row=findBy_('Projection_Queue','visitId',String(visitId||''));if(!row)return {updated:false};
+ row.status='Synced';row.processedAt=now_();row.lastError='';row.lastErrorId='';update_('Projection_Queue',row.__row,row);return {updated:true,visitId:row.visitId};
+}
+function markProjectionFailedService_(p){
+ projectionQueueSheet_();const row=findBy_('Projection_Queue','visitId',String(p.visitId||''));if(!row)return {updated:false};
+ row.status='Pending';row.attempts=String(Number(row.attempts||0)+1);row.lastError=safe_(p.reason||p.remark,500);row.lastErrorId=safe_(p.errorId,100);update_('Projection_Queue',row.__row,row);
+ syncFailureNoticeService_(p);return {updated:true,visitId:row.visitId,attempts:row.attempts};
+}
+function markProjectionBatchService_(ids){const list=Array.isArray(ids)?ids:[];let updated=0;list.slice(0,100).forEach(id=>{if(markProjectionSyncedService_(id).updated)updated++;});return {updated};}
 function amcLookup_(serial){return !!findBy_('AMC','serial',serial)}
 function append_(name,rows){if(!rows.length)return;const s=sheet_(name);s.getRange(s.getLastRow()+1,1,rows.length,TABS[name].length).setValues(rows.map(o=>TABS[name].map(h=>{let v=o[h];return v==null?'':typeof v==='object'?JSON.stringify(v):String(v);})));}
 function update_(name,row,obj){sheet_(name).getRange(row,1,1,TABS[name].length).setValues([TABS[name].map(h=>{const v=obj[h];return v==null?'':typeof v==='object'?JSON.stringify(v):String(v);})]);}
@@ -100,6 +132,8 @@ function list_(u,p){return {visits:visibleVisits_(u).map(summary_),stores:visibl
 function registerStore_(u,p){const code=safe_(p.code,40).toUpperCase(),zone=safe_(p.zone,12);if(!code||!ZONES.includes(zone))throw Error('Store code and valid zone required');authorize_(u,zone);const lock=LockService.getScriptLock();lock.waitLock(20000);try{const exists=findBy_('Stores','code',code);if(exists)throw Error('Store already exists');const record={code,name:safe_(p.name,100),zone,state:safe_(p.state,80),city:safe_(p.city,80),address:safe_(p.address,500),pincode:safe_(p.pincode,10),assignedEngineer:u.role==='Engineer'?u.email:'',createdAt:now_(),createdBy:u.email};append_('Stores',[record]);audit_(u.email,'STORE_CREATED',code,record);notify_(zone,'New Store Registered',code,`${u.name} registered new store ${code} (${zone}).`);return record;}finally{lock.releaseLock();}}
 function assign_(u,p){requireManager_(u);const code=safe_(p.code,40).toUpperCase(),store=findBy_('Stores','code',code);if(!store)throw Error('Store not found');authorize_(u,store.zone);const eng=findBy_('Users','email',String(p.engineerEmail||'').toLowerCase());if(eng&&(eng.role!=='Engineer'||eng.active!=='Yes'||eng.zone!==store.zone))throw Error('Engineer not found in zone');if(!eng)throw Error('Engineer not found in zone');store.assignedEngineer=eng.email;update_('Stores',store.__row,store);audit_(u.email,'ASSIGNED',code,{engineer:eng.email});return {ok:true};}
 function createUser_(u,p){requireManager_(u);const createLock=LockService.getScriptLock();createLock.waitLock(20000);try{const role=safe_(p.role,12),zone=safe_(p.zone,12),email=safe_(p.email,200).toLowerCase(),username=username_(p.username);if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)||!['Engineer','RM'].includes(role))throw Error('Invalid email/role');if(!/^[a-z0-9][a-z0-9._-]{3,39}$/.test(username))throw Error('Username must be 4–40 lowercase characters');if(role==='RM'&&u.role!=='HOD')throw Error('Only HOD can create RMs');if(!ZONES.includes(zone))throw Error('Invalid zone');authorize_(u,zone);if(all_('Users').some(x=>String(x.email||'').trim().toLowerCase()===email||username_(x.username)===username||String(x.name||'').trim().toLowerCase()===safe_(p.name,120).trim().toLowerCase()))throw Error('An account with this email, username or full name already exists');const password=randomSecret_().slice(0,14)+'aA1!',salt=randomSecret_();append_('Users',[{email,name:safe_(p.name,120),role,zone,active:'Yes',createdAt:now_(),username,passwordSalt:salt,passwordHash:hashPassword_(password,salt),mustChangePassword:'Yes',failedAttempts:'0',lockedUntil:''}]);audit_(u.username,'USER_CREATED',username,{role,zone});return {username,temporaryPassword:password};}finally{createLock.releaseLock();}}
+function importSpareNames_(value){return String(value||'').split(/[;,|]/).map(x=>x.trim().replace(/\s*[x×]\s*(?:undefined|null|nan|\d+)$/i,'').replace(/\s*\(qty\s*(?:undefined|null|nan|\d+)\)$/i,'').trim()).filter(x=>x&&x!=='-');}
+function importDeviceSignature_(d){return [d.type,d.subtype,d.serial,d.ip,d.rposIp,d.activity,d.remarks,d.ecrNumber,d.ccrNumber].map(x=>String(x||'').trim().toLowerCase()).join('|');}
 function importHistory_(u,p){
  requireManager_(u);
  const rows=p.rows;
@@ -126,16 +160,22 @@ function importHistory_(u,p){
   Object.values(grouped).forEach(g=>{
    const r=g.rows[0],ts=now_(),old=visitMap.get(g.id);
    const isPriorImport=!!old&&String(old.syncId||'').startsWith('HISTORY-');
-   if(old&&!isPriorImport){skipped++;return;}
+   if(old&&!isPriorImport){
+    const existingDevices=deviceMap.get(g.id)||[],existingSpares=spareMap.get(g.id)||[];
+    projections.push(makeProjection(old,existingDevices,existingSpares));importedIds.push(g.id);enqueueProjection_(g.id);skipped++;return;
+   }
    let store=storeMap.get(g.code);
    if(!store){store={code:g.code,name:safe_(r.StoreName||r.Store||g.code,100),zone:g.zone,state:safe_(r.State,80),city:safe_(r.City,80),address:safe_(r.Address,500),pincode:safe_(r.Pincode,10),assignedEngineer:'',createdAt:ts,createdBy:u.email};append_('Stores',[store]);store.__row=sheet_('Stores').getLastRow();storeMap.set(g.code,store);}
    else if(store.zone!==g.zone)throw Error('Store '+g.code+' already exists in '+store.zone+' but import says '+g.zone);
    const deviceInput=g.rows.filter(x=>safe_(x.DeviceType,80)||safe_(x.Serial,120));
-   const expectedSpares=deviceInput.reduce((n,x)=>n+String(x.Spares||'').split(/[;,|]/).map(z=>z.trim()).filter(Boolean).length,0);
+   const expectedSpareRows=deviceInput.flatMap((x,i)=>importSpareNames_(x.Spares).map(name=>i+'|'+name.toLowerCase())).sort();
    if(isPriorImport){
     const oldDevices=deviceMap.get(g.id)||[],oldSpares=spareMap.get(g.id)||[];
-    if(oldDevices.length===deviceInput.length&&oldSpares.length===expectedSpares){
-     projections.push(makeProjection(old,oldDevices,oldSpares));importedIds.push(g.id);skipped++;return;
+    const sameDevices=oldDevices.length===deviceInput.length&&oldDevices.map(importDeviceSignature_).sort().join('\n')===deviceInput.map(x=>importDeviceSignature_({type:safe_(x.DeviceType,80),subtype:safe_(x.SubType,80),serial:safe_(x.Serial,120),ip:safe_(x.IP,50),rposIp:safe_(x.RPOSIP,50),activity:safe_(x.Activity,3000),remarks:safe_(x.DeviceRemarks,3000),ecrNumber:safe_(x.ECR||x.ECRNumber||x.ECRNo,80),ccrNumber:safe_(x.CCR||x.CCRNumber||x.CCRNo,80)})).sort().join('\n');
+    const oldDeviceIndex=new Map(oldDevices.map((d,i)=>[d.id,i]));
+    const oldSpareRows=oldSpares.map(sp=>(oldDeviceIndex.get(sp.deviceId)??-1)+'|'+String(sp.name||'').trim().toLowerCase()).sort();
+    if(sameDevices&&oldSpareRows.join('\n')===expectedSpareRows.join('\n')){
+     projections.push(makeProjection(old,oldDevices,oldSpares));importedIds.push(g.id);enqueueProjection_(g.id);skipped++;return;
     }
    }
    const allowed=['Draft','Pending Client','Completed','Rejected'];const wanted=safe_(r.Status,40);
@@ -146,7 +186,7 @@ function importHistory_(u,p){
    const spareRows=[];deviceInput.forEach((x,i)=>{String(x.Spares||'').split(/[;,|]/).map(z=>z.trim()).filter(Boolean).forEach(z=>{const name=safe_(z.replace(/\s*[x×]\s*(?:undefined|null|nan|\d+)$/i,'').replace(/\s*\(qty\s*(?:undefined|null|nan|\d+)\)$/i,'').trim(),100);if(name)spareRows.push({id:uid_(),visitId:g.id,deviceId:devices[i].id,name,otherText:''});});});
    if(isPriorImport){const ds=rowsBy_('Devices','visitId',g.id);rowsBy_('Spares','visitId',g.id).sort((a,b)=>b.__row-a.__row).forEach(x=>sheet_('Spares').deleteRow(x.__row));ds.sort((a,b)=>b.__row-a.__row).forEach(d=>sheet_('Devices').deleteRow(d.__row));update_('Visits',old.__row,v);repaired++;}
    else{append_('Visits',[v]);added++;}
-   append_('Devices',devices);append_('Spares',spareRows);
+   append_('Devices',devices);append_('Spares',spareRows);enqueueProjection_(g.id);
    if(status==='Completed'&&!store.assignedEngineer&&engineerEmail){store.assignedEngineer=engineerEmail;update_('Stores',store.__row,store);}
    visitMap.set(g.id,v);importedIds.push(g.id);projections.push(makeProjection(v,devices,spareRows));
   });
@@ -255,12 +295,14 @@ function saveVisit_(u,p){
    if(old.syncId!==syncId||old.storeCode!==store.code)throw Error('Submitted visit identity does not match the saved record');
    if(old.syncPayloadHash&&old.syncPayloadHash!==payloadHash)throw Error('Submitted visit is immutable. The retry payload differs from the original submission.');
    const repaired=replaceVisitDevices_(old,p,!!old.syncPayloadHash);if(repaired)audit_(u.email,'VISIT_DETAIL_REPAIRED',old.id,{devices:(p.devices||[]).length});
+   enqueueProjection_(old.id);
    return {id:old.id,status:old.status,cloudSynced:true,duplicate:!repaired,detailsRepaired:repaired,deviceCount:(p.devices||[]).length};
   }
   const ts=now_(),status=p.final?'Pending Client':'Draft';
   const v={id:old?old.id:id,storeCode:store.code,zone:store.zone,visitType:p.visitType,engineerEmail:u.email,engineerName:u.name,createdAt:old?old.createdAt:ts,updatedAt:ts,status,remarks:safe_(p.remarks,5000),damaged:p.damaged?'Yes':'No',damageNote:safe_(p.damageNote,3000),clientTokenHash:old?old.clientTokenHash:'',clientExpiresAt:old?old.clientExpiresAt:'',clientName:'',clientStars:'',clientFeedback:'',clientDecidedAt:'',emails:JSON.stringify((p.emails||[]).slice(0,3)),phones:JSON.stringify((p.phones||[]).slice(0,3)),revision:String(Number(old?.revision||0)+1),syncId,ticketId:old?.ticketId||'',ticketStatus:old?.ticketStatus||'',syncPayloadHash:payloadHash};
   if(old)update_('Visits',old.__row,v);else append_('Visits',[v]);
   replaceVisitDevices_(v,p);
+  enqueueProjection_(v.id);
   audit_(u.email,'VISIT_'+(p.final?'SUBMITTED':'DRAFT'),v.id,{devices:(p.devices||[]).length});
   if(p.final&&u.role==='Engineer'&&!store.assignedEngineer){store.assignedEngineer=u.email;update_('Stores',store.__row,store);}
   if(p.final)notify_(store.zone,'PM submitted for customer approval',v.id,`PM visit ${v.id} submitted at ${store.code} by ${u.name}.`);
@@ -274,7 +316,7 @@ function uploadImage_(u,p){if(!p.data||!/^image\/(jpeg|png|webp)$/.test(p.mime))
 function newApprovalLink_(u,p){const v=findBy_('Visits','id',p.id);if(!v||v.status!=='Pending Client')throw Error('Visit not ready for approval');if(u.role==='Engineer'&&v.engineerEmail!==u.email)throw Error('Access denied');authorize_(u,v.zone);const token=Utilities.getUuid()+Utilities.getUuid(),expires=new Date(Date.now()+30*60*1000).toISOString();v.clientTokenHash=tokenHash_(token);v.clientExpiresAt=expires;update_('Visits',v.__row,v);const base=cfg_('PUBLIC_PORTAL_URL')||ScriptApp.getService().getUrl();return {url:base.replace(/\/$/,'')+'/approve/'+encodeURIComponent(token),expiresAt:expires};}
 function clientFind_(token){if(!token||token.length>200)throw Error('Invalid approval link');const hash=tokenHash_(token);const v=findBy_('Visits','clientTokenHash',hash);if(!v||new Date(v.clientExpiresAt).getTime()<Date.now())throw Error('Approval link expired or invalid');return v;}
 function clientRead_(token){const v=clientFind_(token);return detail_(v);}
-function clientDecision_(p){const lock=LockService.getScriptLock();lock.waitLock(20000);try{const v=clientFind_(p.token);if(v.status!=='Pending Client')throw Error('Decision already recorded');if(!['approve','reject'].includes(p.decision))throw Error('Select approve/reject');v.status=p.decision==='approve'?'Completed':'Rejected';v.clientName=safe_(p.name,120);if(!v.clientName)throw Error('Customer name required');v.clientStars=String(Math.max(1,Math.min(5,Number(p.stars)||1)));v.clientFeedback=safe_(p.feedback,2000);v.clientDecidedAt=now_();v.updatedAt=v.clientDecidedAt;update_('Visits',v.__row,v);audit_('Customer:'+v.clientName,'CLIENT_'+v.status.toUpperCase(),v.id,{stars:v.clientStars});if(v.status==='Rejected')notify_(v.zone,'Client rejected PM',v.id,`Client rejected PM ${v.id} at store ${v.storeCode}. ${v.clientFeedback}`);else notify_(v.zone,'PM completed and approved',v.id,`Customer ${v.clientName} approved PM ${v.id} for store ${v.storeCode}. Rating: ${v.clientStars}/5.`);return {id:v.id,status:v.status};}finally{lock.releaseLock();}}
+function clientDecision_(p){const lock=LockService.getScriptLock();lock.waitLock(20000);try{const v=clientFind_(p.token);if(v.status!=='Pending Client')throw Error('Decision already recorded');if(!['approve','reject'].includes(p.decision))throw Error('Select approve/reject');v.status=p.decision==='approve'?'Completed':'Rejected';v.clientName=safe_(p.name,120);if(!v.clientName)throw Error('Customer name required');v.clientStars=String(Math.max(1,Math.min(5,Number(p.stars)||1)));v.clientFeedback=safe_(p.feedback,2000);v.clientDecidedAt=now_();v.updatedAt=v.clientDecidedAt;update_('Visits',v.__row,v);enqueueProjection_(v.id);audit_('Customer:'+v.clientName,'CLIENT_'+v.status.toUpperCase(),v.id,{stars:v.clientStars});if(v.status==='Rejected')notify_(v.zone,'Client rejected PM',v.id,`Client rejected PM ${v.id} at store ${v.storeCode}. ${v.clientFeedback}`);else notify_(v.zone,'PM completed and approved',v.id,`Customer ${v.clientName} approved PM ${v.id} for store ${v.storeCode}. Rating: ${v.clientStars}/5.`);return {id:v.id,status:v.status};}finally{lock.releaseLock();}}
 function tryCreateVtiger_(v){const url=cfg_('VTIGER_WEBHOOK_URL'),secret=cfg_('VTIGER_WEBHOOK_SECRET');if(!url||!secret)return;try{const resp=UrlFetchApp.fetch(url,{method:'post',contentType:'application/json',headers:{'X-ITEK-Secret':secret},payload:JSON.stringify({event:'damage',visitId:v.id,subject:`${v.storeCode} PM Visit ${v.zone} on ${v.createdAt.slice(0,10)}`,note:v.damageNote}),muteHttpExceptions:true});if(resp.getResponseCode()>=300)throw Error('Vtiger connector HTTP '+resp.getResponseCode());}catch(e){console.error('Vtiger integration failed '+e);}}
 
 function serviceActor_(email){const u=findBy_('Users','email',String(email||'').trim().toLowerCase());if(!u||u.active!=='Yes')throw Error('Service actor is missing or inactive');return u;}
@@ -290,7 +332,7 @@ function serviceClientDecision_(p){
  if(!Number.isFinite(accepted)||!Number.isFinite(expires)||accepted>expires||accepted>Date.now()+60000)throw Error('Approval link was expired when the decision was accepted');
  const lock=LockService.getScriptLock();lock.waitLock(20000);try{
   const latest=findBy_('Visits','id',v.id);if(latest.status!=='Pending Client'){if(latest.status===decision&&latest.clientName===name&&String(latest.clientStars)===stars&&latest.clientFeedback===feedback)return {id:latest.id,status:latest.status,idempotent:true};throw Error('A different customer decision has already been recorded');}
-  latest.status=decision;latest.clientName=name;latest.clientStars=stars;latest.clientFeedback=feedback;latest.clientDecidedAt=now_();latest.updatedAt=latest.clientDecidedAt;update_('Visits',latest.__row,latest);
+  latest.status=decision;latest.clientName=name;latest.clientStars=stars;latest.clientFeedback=feedback;latest.clientDecidedAt=now_();latest.updatedAt=latest.clientDecidedAt;update_('Visits',latest.__row,latest);enqueueProjection_(latest.id);
   audit_('Customer:'+name,'CLIENT_'+decision.toUpperCase(),latest.id,{stars});
   if(decision==='Rejected')notify_(latest.zone,'Client rejected PM',latest.id,`Client rejected PM ${latest.id} at store ${latest.storeCode}. ${feedback}`);else notify_(latest.zone,'PM completed and approved',latest.id,`Customer ${name} approved PM ${latest.id} for store ${latest.storeCode}. Rating: ${stars}/5.`);
   return {id:latest.id,status:decision};
@@ -305,6 +347,6 @@ function syncFailureNoticeService_(p){
  const admin=String(cfg_('SYNC_ADMIN_EMAIL')||'').trim();if(admin){append_('Notifications',[{id:uid_(),createdAt:now_(),zone:targetZone,recipient:admin,kind,visitId,message,status:'Queued'}]);try{MailApp.sendEmail({to:admin,subject:'[i-TEK Action Required] Cloud sync pending - '+visitId,body:message});}catch(e){console.warn('Admin alert delivery failed: '+e);}}
  audit_('SYSTEM','SYNC_FAILURE_ALERT',visitId,{errorId,category:p.category||'',adminConfigured:!!admin,rmNotified:!!v});return {notified:!!admin,adminConfigured:!!admin,rmNotified:!!v};
 }
-function serviceApi_(request){const expected=cfg_('SERVICE_API_SECRET');if(!expected||!request.serviceSecret||request.serviceSecret!==expected)throw Error('Service authorization failed');const p=request.payload||{};switch(request.action){case 'saveVisit':return saveVisit_(serviceActor_(request.actorEmail),p);case 'getVisitService':return getVisit_(serviceActor_(request.actorEmail),p.id);case 'getVisitInternalService':{const v=findBy_('Visits','id',p.id);if(!v)throw Error('Visit not found');return detail_(v);}case 'clientDecisionService':return serviceClientDecision_(p);case 'syncFailureNoticeService':return syncFailureNoticeService_(p);default:throw Error('Service action not allowed');}}
+function serviceApi_(request){const expected=cfg_('SERVICE_API_SECRET');if(!expected||!request.serviceSecret||request.serviceSecret!==expected)throw Error('Service authorization failed');const p=request.payload||{};switch(request.action){case 'saveVisit':return saveVisit_(serviceActor_(request.actorEmail),p);case 'getVisitService':return getVisit_(serviceActor_(request.actorEmail),p.id);case 'getVisitInternalService':{const v=findBy_('Visits','id',p.id);if(!v)throw Error('Visit not found');return detail_(v);}case 'clientDecisionService':return serviceClientDecision_(p);case 'syncFailureNoticeService':return syncFailureNoticeService_(p);case 'getProjectionQueueService':return getProjectionQueueService_(p.limit);case 'markProjectionSyncedService':return markProjectionSyncedService_(p.visitId);case 'markProjectionBatchService':return markProjectionBatchService_(p.visitIds);case 'markProjectionFailedService':return markProjectionFailedService_(p);default:throw Error('Service action not allowed');}}
 // Vercel bridge: API returns JSON; employee authorization remains in api().
 function doPost(e){try{const request=JSON.parse(e.postData.contents||'{}');if(!/^[a-zA-Z]{2,50}$/.test(request.action||''))throw Error('Invalid action');const result=request.serviceSecret?serviceApi_(request):api(request.token||'',request.action,request.payload||{});return ContentService.createTextOutput(JSON.stringify({ok:true,data:result})).setMimeType(ContentService.MimeType.JSON);}catch(err){return ContentService.createTextOutput(JSON.stringify({ok:false,error:String(err.message||err),errorId:'ITEK-SHEETS-'+Utilities.getUuid().slice(0,8).toUpperCase(),category:'SHEETS',remark:'Google Sheets backend request failed'})).setMimeType(ContentService.MimeType.JSON);}}

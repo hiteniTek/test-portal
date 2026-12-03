@@ -8,4 +8,4 @@ const required = [
 for (const file of required) await access(new URL('../'+file, import.meta.url));
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 if (!html.includes('/logo-itek.png') || !html.includes('/logo-reliance.png')) throw new Error('Brand logo references are missing');
-console.log('i-TEK V7.3.2 static output and required backend/source assets verified. Vercel serves ./public and /api serverless functions.');
+console.log('i-TEK V7.3.3 static output and required backend/source assets verified. Vercel serves ./public and /api serverless functions.');

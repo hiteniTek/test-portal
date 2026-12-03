@@ -27,8 +27,9 @@ assert.match(gs, /function syncFailureNotice_/, 'Engineer sync failure must be r
 assert.match(gs, /SYNC_ADMIN_EMAIL/, 'Sync admin mailbox must be configurable');
 assert.match(gs, /function serviceApi_/, 'Background worker must use a server-authorized Apps Script service route');
 assert.match(gs, /function replaceVisitDevices_/, 'Partial visit/device writes must be repairable on retry');
-assert.match(bridge, /queueCustomerDecision/, 'Customer approval must use the durable outbox');
-assert.match(outbox, /sheetsService\('clientDecisionService'/, 'Customer approval retry must use service authorization');
+assert.match(bridge, /if\(action==='clientDecision'\)\{[\s\S]*?sheets\('clientDecision'/, 'Customer approval must commit to Google Sheets first');
+assert.match(gs, /enqueueProjection_\(v\.id\)/, 'Google Sheets must retain a projection retry record for customer decisions');
+assert.match(outbox, /sheetsService\('clientDecisionService'/, 'Legacy queued customer approval retry must remain supported');
 assert.match(outbox, /sheetsService\(job.action/, 'Visit retry must use server-authorized Apps Script action');
 assert.match(schema, /ADD COLUMN IF NOT EXISTS actor_email/, 'Outbox migration must be additive');
 assert.match(html, /id="cloudQueuePanel"/, 'Cloud pending queue panel must remain in UI');

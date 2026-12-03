@@ -46,6 +46,7 @@ export async function processEvent(sql,eventId){
     const token=legacyToken||decoded;result=await sheets(job.action,job.payload,token);detail=await sheets('getVisit',{id:result.id||job.visit_id},token);
   }
   await projectVisits(sql,[detail]);
+  try{await sheetsService('markProjectionSyncedService',{visitId:detail.id||job.visit_id});}catch(markError){console.warn('Projection queue mark will be retried',String(markError.message||markError).slice(0,160));}
   await sql`UPDATE sync_outbox SET state='done',actor_token=NULL,payload='{}'::jsonb,last_error=NULL,last_error_id=NULL,last_error_category=NULL,last_error_remark=NULL,lease_until=NULL,updated_at=now() WHERE event_id=${eventId}`;
   return {state:'done',result};
  }catch(e){
