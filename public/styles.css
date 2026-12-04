@@ -38,3 +38,10 @@ main{max-width:1540px;margin:25px auto}.card{border-radius:15px;border-color:#e5
 /* V7.3.3: visible distinction between authoritative Sheets save and dashboard projection */
 .sync-saved-badge{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:6px;background:#e8f7ee;color:#176b3a;border:1px solid #bfe5cc;border-radius:999px;padding:6px 10px;font-size:11px;font-weight:800;white-space:nowrap}.sync-saved-badge i{color:#198754}.cloud-queue-panel:empty{display:none}.import-result{white-space:pre-wrap;line-height:1.6}.loading-overlay{pointer-events:auto}.loading-overlay.hidden{pointer-events:none}
 @media(prefers-reduced-motion:reduce){.loader-ring{animation:none}}
+
+
+/* V7.3.4 final operations dashboard and assignment views */
+.zone-summary-row{display:flex;width:100%;align-items:center;justify-content:space-between;gap:18px;padding:12px 14px;margin:7px 0;border:1px solid #e1e8f0;border-radius:10px;background:#fff;text-align:left;cursor:pointer;color:#24364b}
+.zone-summary-row:hover{border-color:#f5a623;background:#fffaf1}.zone-summary-row>span{display:grid;gap:4px}.zone-summary-row small{font-size:11px;color:#667085}.zone-summary-row strong{font-size:13px;white-space:nowrap}.zone-summary-row .bar{display:block;height:5px;border-radius:99px;background:#f5a623;max-width:180px;min-width:8px}
+#page-assign .filters,#page-completed .filters{grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}.assignment-actions{white-space:nowrap}.completed-summary{background:#f7fafc;border:1px solid #e3e9f0;border-radius:12px;padding:14px}
+@media(max-width:650px){.zone-summary-row{align-items:flex-start;flex-direction:column}.zone-summary-row .bar{max-width:100%}}

@@ -1,34 +1,20 @@
-# i-TEK PM Portal V7.3.3 — Sheets-first live sync
+# i-TEK PM Portal V7.3.4
 
-V7.3.3 is a zero-cost, Sheets-first maintenance release based on V7.3.2.
+Vercel-hosted internal PM portal with Google Sheets as the detailed operational system of record, Neon as dashboard projection/outbox storage, IndexedDB local drafts/queue, and Google Drive attachments/backups.
 
-## Fixed operating architecture
-- **Google Sheets + Apps Script:** authoritative operational record for users, stores, PM visits, devices, serials/IPs, spares, customer approvals, feedback and audit.
-- **Neon Free:** compact dashboard projections and legacy/recovery metadata only.
-- **Vercel Free:** static portal and API layer.
-- **IndexedDB:** engineer-device drafts, offline visits, local image blobs and retry state.
-- **Google Drive:** private image storage and dated spreadsheet backups.
+## V7.3.4 additions
+- Live Google Sheets-derived zone-wise store and device statistics.
+- Device inspection record totals, unique store/device serial counts and type breakdown.
+- Store Master row-level engineer assignment for HOD/RM.
+- Searchable Assign Stores register with per-column filters and current assignment list.
+- Engineer/RM/HOD Completed Stores view with role-scoped visibility.
 
-## V7.3.3 improvements
-- PM submission writes directly to Google Sheets first; Neon is no longer a prerequisite for the authoritative write.
-- Sheets maintains a `Projection_Queue` for Neon dashboard retries. A Neon failure does not label an already-saved Sheets visit as an upload pending item.
-- Offline/unconfirmed writes remain in IndexedDB, display Push now, and retry on reconnect/login/while the portal is open.
-- Background list/Neon refresh is silent and no longer repeatedly triggers the full-page loading overlay. Duplicate Neon refresh on the timer was removed.
-- User Management has global and per-column filters.
-- Historical workbook re-import compares device identity/activity/ECR/CCR and spare values, not only row counts, making retries safer and repairing incomplete previously imported visits.
-- A Sheets-first live-sync smoke test is included.
+## Run locally
 
-## Start here
-Read `V7.3.3-START-HERE.md` before deployment. It covers backup, GitHub upload, Apps Script replacement, Vercel variables, Preview deployment, historical imports, cloud retry and acceptance tests.
-
-## Local validation
 ```powershell
 npm.cmd install
 npm.cmd test
 npm.cmd run build
 ```
 
-## Status semantics
-`Sheets synced` means Apps Script confirmed the authoritative write. `Dashboard projection pending` means the record is already in Sheets and Neon will be reconciled later. `Sheets upload pending` means Google Sheets did not confirm the write; the engineer's IndexedDB copy must be retained until Push now succeeds.
-
-The design cannot write to Google during a Google/network outage or after Apps Script quota exhaustion. It preserves local data for retry, but local IndexedDB is device-specific, so do not clear browser data while a Sheets upload remains pending. Free-tier service limits and scheduled-job delays mean this is recoverable eventual consistency, not a zero-downtime guarantee.
+Then follow [V7.3.4-START-HERE.md](V7.3.4-START-HERE.md) for safe deployment. Always back up Sheets and Neon before replacing Apps Script or deploying to production.

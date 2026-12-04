@@ -12,3 +12,11 @@
 
 ## Operating note
 If Apps Script/Google Sheets is unreachable, the engineer's visit remains in IndexedDB and is shown as needing a Sheets upload. The UI must not claim a confirmed Sheets write until Apps Script responds successfully. If Sheets is saved but Neon is down, the visit is still marked Sheets-synced and the separate projection queue is retried.
+
+## V7.3.4 — Live Sheets dashboard and assignment views
+- Dashboard store totals, completed-store counts and device inspection/device-type counts are calculated from Google Sheets, the system of record, rather than waiting for Neon projection refresh.
+- Added a short 10-second cached stats response with revision-based invalidation after stores, assignments, visits, historical imports and customer decisions change.
+- Added HOD/RM store assignment actions directly in Store Master.
+- Added a searchable Assign Stores register with per-column filters and current assignment status.
+- Added a role-scoped Completed Stores page, grouped by unique store with latest completion and completed visit count.
+- Preserved the existing dashboard, PM workflow, customer QR and V7.3.3 Sheets-first submission behavior.
